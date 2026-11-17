@@ -13,6 +13,14 @@ source "$HERE/lib/gates.sh"
 DIR=${1:-}
 [[ -d $DIR ]] || { printf 'usage: verify-submission.sh <submission-dir>\n' >&2; exit 2; }
 
+# Submission directory must follow naming convention: apps/<pkgname> where
+# pkgname contains only lowercase letters, digits, and . _ + - (starting with letter/digit)
+pkg_name=$(basename -- "$DIR")
+if [[ ! "$pkg_name" =~ ^[a-z0-9][a-z0-9._+-]*$ ]]; then
+  printf 'verify-submission: invalid submission directory name "%s" (package name must match ^[a-z0-9][a-z0-9._+-]*$)\n' "$pkg_name" >&2
+  exit 2
+fi
+
 STATIC_GATES=(gate_pkgbuild_lint gate_sources_pinned gate_licence gate_metainfo)
 BUILD_GATES=(gate_clean_build)
 

@@ -108,6 +108,52 @@ PKG
   [ "$status" -ne 0 ]
 }
 
+@test "gate_clean_build builds an offline package successfully" {
+  local app_dir="$BATS_TEST_TMPDIR/offline_app"
+  local out_dir="$BATS_TEST_TMPDIR/offline_out"
+  mkdir -p "$app_dir" "$out_dir"
+  cat >"$app_dir/PKGBUILD" <<'PKG'
+pkgname=offline-test
+pkgver=1.0
+pkgrel=1
+arch=('any')
+license=('MIT')
+build() {
+  echo "offline build ok"
+}
+package() {
+  mkdir -p "$pkgdir/usr/bin"
+  printf '#!/bin/sh\necho hi\n' > "$pkgdir/usr/bin/offline-test"
+  chmod 755 "$pkgdir/usr/bin/offline-test"
+}
+PKG
+  run gate_clean_build "$app_dir" "$out_dir"
+  [ "$status" -eq 0 ]
+  [ -f "$out_dir/offline-test-1.0-1-any.pkg.tar.zst" ]
+}
+
+@test "gate_clean_build blocks network access during build" {
+  local app_dir="$BATS_TEST_TMPDIR/net_app"
+  local out_dir="$BATS_TEST_TMPDIR/net_out"
+  mkdir -p "$app_dir" "$out_dir"
+  cat >"$app_dir/PKGBUILD" <<'PKG'
+pkgname=net-test
+pkgver=1.0
+pkgrel=1
+arch=('any')
+license=('MIT')
+build() {
+  python3 -c "import urllib.request; urllib.request.urlopen('http://archlinux.org', timeout=2)"
+}
+package() {
+  mkdir -p "$pkgdir"
+}
+PKG
+  run gate_clean_build "$app_dir" "$out_dir"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"network-isolated sandbox"* ]]
+}
+
 mkpkg() {   # build a minimal .pkg.tar.zst containing the given paths
   local out=$1; shift
   local root="$BATS_TEST_TMPDIR/pkgroot.$$"

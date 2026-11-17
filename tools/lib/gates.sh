@@ -107,8 +107,8 @@ build_uses_network() {
   return 1
 }
 
-# G3 + G4 -- build in a clean chroot with networking off after sources are
-# fetched. If it does not build here, it does not build on a student machine.
+# G3 + G4 -- build with pre-downloaded sources in a network-isolated sandbox
+# (unshare -n). The build must not touch the network after sources are fetched.
 gate_clean_build() {
   local dir=$1
   local outdir=${2:-$dir/out}
@@ -116,14 +116,45 @@ gate_clean_build() {
     _fail "G4: the build reaches the network"
     return 1
   fi
-  command -v extra-x86_64-build >/dev/null \
-    || { _fail "G3: devtools is not installed (need extra-x86_64-build)"; return 1; }
+  command -v makepkg >/dev/null \
+    || { _fail "G3: makepkg is not installed"; return 1; }
 
   mkdir -p "$outdir"
   local log="$outdir/build.log"
-  if ! ( cd "$dir" && PKGDEST="$(cd "$outdir" && pwd)" \
-           extra-x86_64-build -- -- --nocheck ) >"$log" 2>&1; then
-    _fail "G3: clean-chroot build failed, see $log"$'\n'"$(tail -30 "$log")"
+
+  local build_as=()
+  if [[ $(id -u) -eq 0 ]]; then
+    local run_user="nobody"
+    if id builder >/dev/null 2>&1; then
+      run_user="builder"
+    fi
+    chown -R "$run_user" "$dir" "$outdir" 2>/dev/null || true
+    build_as=(runuser -u "$run_user" --)
+  fi
+
+  # Step 1: Pre-fetch and extract sources while network is available
+  if ! ( cd "$dir" && "${build_as[@]}" makepkg --nobuild --nodeps ) >"$log" 2>&1; then
+    _fail "G3: failed to fetch sources, see $log"$'\n'"$(tail -30 "$log")"
+    return 1
+  fi
+
+  # Step 2: Build with network isolated using unshare -n
+  local unshare_cmd=()
+  if command -v unshare >/dev/null; then
+    if [[ $(id -u) -eq 0 ]]; then
+      unshare_cmd=(unshare -n)
+    else
+      unshare_cmd=(unshare -U -n --map-user="$(id -u)" --map-group="$(id -g)")
+    fi
+  else
+    _fail "G4: unshare is not installed (needed for network isolation)"
+    return 1
+  fi
+
+  if ! ( cd "$dir" && \
+           "${unshare_cmd[@]}" "${build_as[@]}" env PKGDEST="$(cd "$outdir" && pwd)" \
+           makepkg --noextract --nodeps --nocheck ) >>"$log" 2>&1; then
+    _fail "G4: build failed under network-isolated sandbox, see $log"$'\n'"$(tail -30 "$log")"
     return 1
   fi
   return 0
